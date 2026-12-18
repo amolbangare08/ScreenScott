@@ -47,11 +47,18 @@
         "mac": "Alt+Shift+V"
       },
       "description": "Capture visible area"
+    },
+    "toggle-hold": {
+      "suggested_key": {
+        "default": "Alt+Shift+H",
+        "mac": "Alt+Shift+H"
+      },
+      "description": "Hold / unhold this page for multi-page capture"
     }
   },
   "web_accessible_resources": [
     {
-      "resources": ["src/viewer/viewer.html", "src/picker/picker.html", "assets/icons/*"],
+      "resources": ["src/viewer/viewer.html", "src/picker/picker.html", "src/shared/*", "assets/icons/*"],
       "matches": ["<all_urls>"]
     }
   ]

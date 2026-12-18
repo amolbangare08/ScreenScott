@@ -9,19 +9,10 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
-        <defs>
-          <linearGradient id="pg" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stop-color="#818cf8" />
-            <stop offset="100%" stop-color="#a78bfa" />
-          </linearGradient>
-        </defs>
-        <rect x="2" y="2" width="28" height="28" rx="8" fill="url(#pg)" />
-        <path d="M11 11h3v3h-3zM18 11h3v3h-3zM11 18h3v3h-3zM18 18h3v3h-3z" fill="rgba(255,255,255,0.95)" />
-      </svg>
+      <svg class="logo" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" /></svg>
       <div class="brand-text">
         <h1>ScreenScott</h1>
-        <span class="tagline">Batch capture</span>
+        <span class="tagline">Multi-page capture</span>
       </div>
     </div>
   </header>
@@ -80,24 +71,15 @@
       </div>
       <p class="format-hint" id="format-hint">Lossless. Best for text and UI.</p>
 
-      <h2 class="section-label">Output</h2>
-      <div class="output-card">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7z" />
-          <path d="M9 12h6M9 15h4" />
-        </svg>
-        <div>
-          <div class="output-title">ZIP archive</div>
-          <div class="output-sub">All screenshots in one downloadable file</div>
-        </div>
-      </div>
+      <h2 class="section-label">Devices <span class="section-hint">pick one or more</span></h2>
+      <div class="device-grid" id="device-grid" role="group" aria-label="Devices to capture"></div>
 
       <div class="summary" id="summary">
-        <span id="summary-count">0 tabs selected</span>
+        <span id="summary-count">0 pages selected</span>
       </div>
 
       <button class="primary-btn" id="run" type="button" disabled>
-        <span class="primary-label">Capture &amp; Export ZIP</span>
+        <span class="primary-label">Capture &amp; download ZIP</span>
         <svg class="primary-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M5 12h14m0 0l-5-5m5 5l-5 5" />
         </svg>

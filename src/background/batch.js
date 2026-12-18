@@ -13,6 +13,7 @@ import {
   captureVisible,
   captureFullPageCDP,
   captureFullPageStitch,
+  captureWithDevice,
 } from './capture.js';
 import { isRestrictedUrl, safeFilenameStem, sleep } from './util.js';
 import { ZipBuilder, sanitizeFilename, uniquifyFilename, dataUrlToBytes } from './zip.js';
@@ -31,107 +32,115 @@ const INTER_TAB_GAP_MS = 1000;
  * Run the batch.
  *
  * @param {object} opts
- * @param {number[]} opts.tabIds      Tabs to capture, in order.
+ * @param {Array<{key:string|number, tabId?:number, url?:string, title?:string}>} opts.items
+ *        Pages to capture, in order. Items with a tabId use that tab; items with
+ *        only a url reuse an open tab on that URL or open a temporary one.
+ * @param {Array<object>} [opts.devices]  Device presets; native/omitted = window as-is.
  * @param {'full'|'visible'} opts.mode
  * @param {'png'|'jpeg'} opts.format
  * @param {() => boolean} [opts.isCancelled]  Polled between captures.
- * @returns {Promise<{
- *   ok: boolean,
- *   blob?: Blob,
- *   filename?: string,
- *   results: Array<{tabId:number, ok:boolean, name?:string, error?:string}>,
- * }>}
  */
-export async function runBatch({ tabIds, mode = 'full', format = 'png', isCancelled }) {
-  if (!Array.isArray(tabIds) || tabIds.length === 0) {
-    throw new Error('No tabs selected.');
+export async function runBatch({ items, tabIds, devices, mode = 'full', format = 'png', isCancelled }) {
+  if (!items && Array.isArray(tabIds)) items = tabIds.map(id => ({ key: id, tabId: id }));
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new Error('No pages selected.');
   }
+  if (!Array.isArray(devices) || devices.length === 0) devices = [{ id: 'native', label: 'Current window' }];
 
   const ext = format === 'jpeg' ? 'jpg' : 'png';
+  const useFolders = devices.length > 1;
   const usedNames = new Set();
   const results = [];
   const zip = new ZipBuilder();
+  const total = items.length;
 
   const originalActiveTab = await getActiveTabSafely();
 
   try {
-    for (let i = 0; i < tabIds.length; i++) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const key = item.key ?? item.tabId ?? item.url;
+
       if (isCancelled?.()) {
-        emit({ phase: 'cancelled', current: i, total: tabIds.length });
+        emit({ phase: 'cancelled', current: i, total });
         return { ok: false, results, cancelled: true };
       }
 
-      const tabId = tabIds[i];
       let tab;
+      let tempTab = false;
       try {
-        tab = await chrome.tabs.get(tabId);
-      } catch {
-        results.push({ tabId, ok: false, error: 'Tab no longer exists.' });
-        emit({ phase: 'tab-failed', tabId, current: i + 1, total: tabIds.length, error: 'Tab no longer exists.' });
+        ({ tab, temp: tempTab } = await resolveTab(item));
+      } catch (err) {
+        const error = err?.message || 'Could not open page.';
+        results.push({ tabId: key, ok: false, name: item.title, error });
+        emit({ phase: 'tab-failed', tabId: key, current: i + 1, total, error });
         continue;
       }
 
-      if (isRestrictedUrl(tab.url)) {
-        results.push({ tabId, ok: false, name: tab.title, error: 'Restricted page.' });
-        emit({ phase: 'tab-failed', tabId, current: i + 1, total: tabIds.length, error: 'Restricted page.' });
-        continue;
-      }
-
-      emit({
-        phase: 'tab-start',
-        tabId,
-        current: i + 1,
-        total: tabIds.length,
-        title: tab.title,
-        url: tab.url,
-      });
-
       try {
+        if (isRestrictedUrl(tab.url)) {
+          results.push({ tabId: key, ok: false, name: tab.title, error: 'Restricted page.' });
+          emit({ phase: 'tab-failed', tabId: key, current: i + 1, total, error: 'Restricted page.' });
+          continue;
+        }
+
+        emit({ phase: 'tab-start', tabId: key, current: i + 1, total, title: tab.title, url: tab.url });
+
         await activateAndSettle(tab);
 
-        const captureResult = await captureOne(tab, mode, format);
-        const baseName = makeFileName(tab, ext);
-        const finalName = uniquifyFilename(baseName, usedNames);
+        const names = [];
+        const errors = [];
+        for (let d = 0; d < devices.length; d++) {
+          const device = devices[d];
+          if (isCancelled?.()) break;
+          if (devices.length > 1) {
+            emit({ phase: 'tab-device', tabId: key, device: device.label, current: i + 1, total });
+          }
+          try {
+            const captureResult = await captureOne(tab, mode, format, device);
+            let baseName = makeFileName(tab, ext, useFolders ? null : device);
+            if (useFolders) baseName = `${sanitizeFilename(device.label, 40)}/${baseName}`;
+            const finalName = uniquifyFilename(baseName, usedNames);
+            await zip.addFile(finalName, dataUrlToBytes(captureResult.dataUrl), new Date());
+            names.push(finalName);
+          } catch (err) {
+            errors.push(`${device.label}: ${err?.message || err}`);
+          }
+          if (d < devices.length - 1) await sleep(INTER_TAB_GAP_MS / 2);
+        }
 
-        const bytes = dataUrlToBytes(captureResult.dataUrl);
-        await zip.addFile(finalName, bytes, new Date());
+        if (names.length > 0) {
+          results.push({ tabId: key, ok: true, name: names.join(', '), partialErrors: errors });
+          emit({
+            phase: 'tab-done', tabId: key, current: i + 1, total,
+            name: names[0],
+            note: errors.length ? `${names.length}/${devices.length} sizes` : (devices.length > 1 ? `${names.length} sizes` : ''),
+          });
+        } else {
+          const error = errors.join(' · ') || 'Capture failed.';
+          results.push({ tabId: key, ok: false, name: tab.title, error });
+          emit({ phase: 'tab-failed', tabId: key, current: i + 1, total, error });
+        }
 
-        results.push({ tabId, ok: true, name: finalName });
-        emit({
-          phase: 'tab-done',
-          tabId,
-          current: i + 1,
-          total: tabIds.length,
-          name: finalName,
-        });
-
-        // Inter-tab gap: prevents rate-limit errors when the next tab
-        // also needs captureVisibleTab (stitch fallback).
-        if (i < tabIds.length - 1) await sleep(INTER_TAB_GAP_MS);
-      } catch (err) {
-        const message = err?.message || String(err);
-        results.push({ tabId, ok: false, name: tab.title, error: message });
-        emit({
-          phase: 'tab-failed',
-          tabId,
-          current: i + 1,
-          total: tabIds.length,
-          error: message,
-        });
+        if (i < items.length - 1) await sleep(INTER_TAB_GAP_MS);
+      } finally {
+        if (tempTab) {
+          try { await chrome.tabs.remove(tab.id); } catch { /* already closed */ }
+        }
       }
     }
 
     const successes = results.filter(r => r.ok).length;
     if (successes === 0) {
-      emit({ phase: 'done-empty', total: tabIds.length, results });
-      return { ok: false, results, error: 'No tabs were captured.' };
+      emit({ phase: 'done-empty', total, results });
+      return { ok: false, results, error: 'No pages were captured.' };
     }
 
-    emit({ phase: 'packaging', total: tabIds.length, results });
+    emit({ phase: 'packaging', total, results });
     const blob = zip.build();
     const filename = makeArchiveName();
 
-    emit({ phase: 'done', total: tabIds.length, results, filename, size: blob.size });
+    emit({ phase: 'done', total, results, filename, size: blob.size });
 
     return { ok: true, blob, filename, results };
   } finally {
@@ -142,9 +151,35 @@ export async function runBatch({ tabIds, mode = 'full', format = 'png', isCancel
   }
 }
 
+/**
+ * Find a tab for a batch item: the given tab if it still shows that page,
+ * otherwise any open tab on the URL, otherwise a new temporary tab.
+ */
+async function resolveTab(item) {
+  if (item.tabId != null) {
+    try {
+      const t = await chrome.tabs.get(item.tabId);
+      if (!item.url || t.url === item.url) return { tab: t, temp: false };
+    } catch { /* tab closed — fall through to URL lookup */ }
+  }
+  if (!item.url) throw new Error('Tab no longer exists.');
+
+  const all = await chrome.tabs.query({});
+  const open = all.find(t => t.url === item.url);
+  if (open) return { tab: open, temp: false };
+
+  if (isRestrictedUrl(item.url)) throw new Error('Restricted page.');
+  const created = await chrome.tabs.create({ url: item.url, active: true });
+  await waitForTabReady(created.id, 20000);
+  return { tab: await chrome.tabs.get(created.id), temp: true };
+}
+
 /* ─────────── helpers ─────────── */
 
-async function captureOne(tab, mode, format) {
+async function captureOne(tab, mode, format, device) {
+  if (device && device.id !== 'native') {
+    return await captureWithDevice(tab, format, device, mode);
+  }
   if (mode === 'visible') {
     const dataUrl = await captureVisible(tab, format);
     return { dataUrl };
@@ -200,11 +235,12 @@ async function getActiveTabSafely() {
   }
 }
 
-function makeFileName(tab, ext) {
+function makeFileName(tab, ext, device) {
   const rawTitle = (tab.title || '').replace(/^\(\d+\)\s*/, ''); // strip e.g. "(143) "
   const titlePart = sanitizeFilename(rawTitle, 60);
   const hostPart  = safeFilenameStem(tab.url || '');
-  return `${titlePart} — ${hostPart}.${ext}`;
+  const devPart   = device && device.id !== 'native' ? ` — ${sanitizeFilename(device.label, 30)}` : '';
+  return `${titlePart} — ${hostPart}${devPart}.${ext}`;
 }
 
 function makeArchiveName(when = new Date()) {

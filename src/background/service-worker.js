@@ -12,6 +12,7 @@ import {
   captureVisible,
   captureFullPageCDP,
   captureFullPageStitch,
+  captureWithDevice,
 } from './capture.js';
 import {
   isRestrictedUrl,
@@ -19,9 +20,11 @@ import {
   approxByteLength,
 } from './util.js';
 import { runBatch } from './batch.js';
+import { getHeld, toggleHeld, removeHeld, clearHeld, isHeld, updateBadge } from './collection.js';
+import { getDevice } from '../shared/devices.js';
 
 const CAPTURE_KEY_PREFIX = 'capture_';
-const CAPTURE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const CAPTURE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const PROGRESS_CHANNEL = 'ScreenScott-progress';
 const PICKER_URL = 'src/picker/picker.html';
 
@@ -33,8 +36,8 @@ let batchCancelRequested = false;
    Lifecycle
    ───────────────────────────────────────────────────────────────────────── */
 
-chrome.runtime.onInstalled.addListener(() => { cleanupOldCaptures(); });
-chrome.runtime.onStartup.addListener?.(() => { cleanupOldCaptures(); });
+chrome.runtime.onInstalled.addListener(() => { cleanupOldCaptures(); updateBadge(); });
+chrome.runtime.onStartup.addListener?.(() => { cleanupOldCaptures(); updateBadge(); });
 
 /* ─────────────────────────────────────────────────────────────────────────
    Message routing
@@ -66,7 +69,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     case 'openPicker': {
-      openPicker()
+      openPicker({ held: !!msg.held })
         .then(() => sendResponse({ ok: true }))
         .catch(err => sendResponse({ ok: false, error: err?.message || String(err) }));
       return true;
@@ -82,6 +85,45 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     case 'batchCapture': {
       runBatchOrchestrated(msg)
         .then(result => sendResponse(result))
+        .catch(err => sendResponse({ ok: false, error: err?.message || String(err) }));
+      return true;
+    }
+
+    case 'heldState': {
+      (async () => {
+        const list = await getHeld();
+        let current = false;
+        if (msg.tabId != null) {
+          try { current = isHeld(list, (await chrome.tabs.get(msg.tabId)).url); } catch {}
+        }
+        return { ok: true, held: list, currentHeld: current };
+      })()
+        .then(sendResponse)
+        .catch(err => sendResponse({ ok: false, error: err?.message || String(err) }));
+      return true;
+    }
+
+    case 'toggleHeld': {
+      (async () => {
+        const tab = await chrome.tabs.get(msg.tabId);
+        if (isRestrictedUrl(tab.url)) throw new Error('This page cannot be captured, so it can\'t be held.');
+        return { ok: true, ...(await toggleHeld(tab)) };
+      })()
+        .then(sendResponse)
+        .catch(err => sendResponse({ ok: false, error: err?.message || String(err) }));
+      return true;
+    }
+
+    case 'removeHeld': {
+      removeHeld(msg.ids || [])
+        .then(held => sendResponse({ ok: true, held }))
+        .catch(err => sendResponse({ ok: false, error: err?.message || String(err) }));
+      return true;
+    }
+
+    case 'clearHeld': {
+      clearHeld()
+        .then(() => sendResponse({ ok: true }))
         .catch(err => sendResponse({ ok: false, error: err?.message || String(err) }));
       return true;
     }
@@ -110,6 +152,9 @@ chrome.commands.onCommand.addListener(async (command) => {
       await runCapture({ mode: 'full', format: 'png', tabId: tab.id });
     } else if (command === 'capture-visible') {
       await runCapture({ mode: 'visible', format: 'png', tabId: tab.id });
+    } else if (command === 'toggle-hold') {
+      if (isRestrictedUrl(tab.url)) return;
+      await toggleHeld(tab);
     }
   } catch (err) {
     console.error('[ScreenScott] command failed:', err);
@@ -120,7 +165,7 @@ chrome.commands.onCommand.addListener(async (command) => {
    Capture orchestration
    ───────────────────────────────────────────────────────────────────────── */
 
-async function runCapture({ mode, format = 'png', tabId }) {
+async function runCapture({ mode, format = 'png', tabId, deviceId, customDevice }) {
   if (inFlight) {
     return { ok: false, error: 'A capture is already in progress.' };
   }
@@ -143,8 +188,12 @@ async function runCapture({ mode, format = 'png', tabId }) {
 
     let captureResult;
     let engineUsed;
+    const device = getDevice(deviceId, customDevice);
 
-    if (mode === 'visible') {
+    if (device.id !== 'native') {
+      captureResult = await captureWithDevice(tab, format, device, mode, { onProgress });
+      engineUsed = 'device';
+    } else if (mode === 'visible') {
       onProgress({ phase: 'capturing' });
       const dataUrl = await captureVisible(tab, format);
       captureResult = { dataUrl };
@@ -164,7 +213,11 @@ async function runCapture({ mode, format = 'png', tabId }) {
     const { dataUrl } = captureResult;
     const dimensions = await measureDataUrl(dataUrl, captureResult);
     const bytes = approxByteLength(dataUrl);
-    const fileName = buildFileName(tab.url, format);
+    let fileName = buildFileName(tab.url, format);
+    if (device.id !== 'native') {
+      const slug = device.label.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '');
+      fileName = fileName.replace(/(\.\w+)$/, `_${slug}$1`);
+    }
 
     const meta = {
       url: tab.url,
@@ -172,6 +225,7 @@ async function runCapture({ mode, format = 'png', tabId }) {
       mode,
       format,
       engine: engineUsed,
+      device: device.id !== 'native' ? device.label : null,
       width: dimensions.width,
       height: dimensions.height,
       bytes,
@@ -179,6 +233,7 @@ async function runCapture({ mode, format = 'png', tabId }) {
       capturedAt: Date.now(),
     };
 
+    cleanupOldCaptures();
     const id = crypto.randomUUID();
     await chrome.storage.local.set({
       [CAPTURE_KEY_PREFIX + id]: { dataUrl, meta },
@@ -236,13 +291,14 @@ async function cleanupOldCaptures() {
    Picker / batch orchestration
    ───────────────────────────────────────────────────────────────────────── */
 
-async function openPicker() {
-  const url = chrome.runtime.getURL(PICKER_URL);
+async function openPicker(opts = {}) {
+  const base = chrome.runtime.getURL(PICKER_URL);
+  const url = base + (opts.held ? '?held=1' : '');
   // Reuse an existing picker tab if one is open.
-  const existing = await chrome.tabs.query({ url });
+  const existing = (await chrome.tabs.query({})).filter(t => (t.url || '').startsWith(base));
   if (existing.length > 0) {
     const tab = existing[0];
-    await chrome.tabs.update(tab.id, { active: true });
+    await chrome.tabs.update(tab.id, { active: true, url });
     if (tab.windowId != null) {
       try { await chrome.windows.update(tab.windowId, { focused: true }); } catch {}
     }
@@ -254,10 +310,11 @@ async function openPicker() {
 async function listTabsForPicker() {
   const pickerUrl = chrome.runtime.getURL(PICKER_URL);
   const allTabs = await chrome.tabs.query({});
+  const held = await getHeld();
   const currentWindow = await chrome.windows.getCurrent({ populate: false }).catch(() => null);
 
   const tabs = allTabs
-    .filter(t => t.url !== pickerUrl) // don't include the picker itself
+    .filter(t => !(t.url || '').startsWith(pickerUrl)) // don't include the picker itself
     .map(t => ({
       id: t.id,
       windowId: t.windowId,
@@ -274,11 +331,12 @@ async function listTabsForPicker() {
   return {
     ok: true,
     tabs,
+    held,
     currentWindowId: currentWindow?.id ?? null,
   };
 }
 
-async function runBatchOrchestrated({ tabIds, mode, format }) {
+async function runBatchOrchestrated({ tabIds, items, deviceIds, customDevice, mode, format }) {
   if (batchInFlight) {
     broadcastBatchProgress({ phase: 'batch-error', error: 'A batch is already in progress.', results: [] });
     return { ok: false, error: 'A batch is already in progress.' };
@@ -292,8 +350,12 @@ async function runBatchOrchestrated({ tabIds, mode, format }) {
   batchCancelRequested = false;
 
   try {
+    const devices = (Array.isArray(deviceIds) && deviceIds.length ? deviceIds : ['native'])
+      .map(id => getDevice(id, customDevice));
     const result = await runBatch({
       tabIds,
+      items,
+      devices,
       mode,
       format,
       isCancelled: () => batchCancelRequested,

@@ -21,6 +21,9 @@ const MAX_CAPTURE_DIMENSION = 30000;
 const STITCH_CAPTURE_GAP_MS = 1200;
 const STITCH_SETTLE_MS = 350;
 
+// Time for a page to re-layout after a device viewport override.
+const DEVICE_REFLOW_MS = 700;
+
 /* ─────────────────────────────────────────────────────────────────────────
    1. Visible-area capture
    ───────────────────────────────────────────────────────────────────────── */
@@ -106,6 +109,89 @@ export async function captureFullPageCDP(tab, format = 'png', { onProgress } = {
     };
   } finally {
     try { await chrome.debugger.detach(target); } catch (_) { /* tab may have closed; non-fatal */ }
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   2b. Device-emulated capture (mobile / tablet / laptop presets)
+   Uses CDP Emulation to give the page a different viewport + DPR, so
+   responsive layouts render exactly as they would on that device.
+   ───────────────────────────────────────────────────────────────────────── */
+
+export async function captureWithDevice(tab, format = 'png', device, mode = 'full', { onProgress } = {}) {
+  if (!device || device.id === 'native') throw new Error('No device preset given.');
+  const target = { tabId: tab.id };
+
+  onProgress?.({ phase: 'attaching' });
+  await chrome.debugger.attach(target, '1.3');
+
+  try {
+    await chrome.debugger.sendCommand(target, 'Page.enable');
+
+    onProgress?.({ phase: 'resizing' });
+    await chrome.debugger.sendCommand(target, 'Emulation.setDeviceMetricsOverride', {
+      width: device.width,
+      height: device.height,
+      deviceScaleFactor: device.scale,
+      mobile: !!device.mobile,
+      screenWidth: device.width,
+      screenHeight: device.height,
+    });
+    if (device.mobile) {
+      await chrome.debugger.sendCommand(target, 'Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }).catch(() => {});
+    }
+    if (device.userAgent) {
+      await chrome.debugger.sendCommand(target, 'Emulation.setUserAgentOverride', { userAgent: device.userAgent }).catch(() => {});
+    }
+
+    // Let the page reflow for the new viewport (media queries, resize handlers).
+    await sleep(DEVICE_REFLOW_MS);
+
+    if (mode === 'full') {
+      // Scroll through once so lazy content loads at the new size.
+      await chrome.debugger.sendCommand(target, 'Runtime.evaluate', {
+        expression: `(${triggerLazyLoadInPage.toString()})()`,
+        awaitPromise: true,
+      }).catch(() => {});
+    }
+
+    onProgress?.({ phase: 'measuring' });
+    let cssWidth = device.width;
+    let cssHeight = device.height;
+    if (mode === 'full') {
+      const metrics = await chrome.debugger.sendCommand(target, 'Page.getLayoutMetrics');
+      const content = metrics.cssContentSize ?? metrics.contentSize;
+      if (content) {
+        cssWidth = Math.max(device.width, Math.ceil(content.width));
+        cssHeight = Math.max(device.height, Math.ceil(content.height));
+      }
+    }
+
+    // Very long pages at 3x DPR can blow past canvas limits — scale down
+    // just enough to fit rather than failing.
+    let scale = 1; // relative to emulated DPR (captureScreenshot already applies it)
+    const maxSide = Math.max(cssWidth, cssHeight) * device.scale;
+    if (maxSide > MAX_CAPTURE_DIMENSION) scale = MAX_CAPTURE_DIMENSION / maxSide;
+
+    onProgress?.({ phase: 'capturing' });
+    const result = await chrome.debugger.sendCommand(target, 'Page.captureScreenshot', {
+      format,
+      quality: format === 'jpeg' ? 100 : undefined,
+      captureBeyondViewport: mode === 'full',
+      fromSurface: true,
+      clip: { x: 0, y: 0, width: cssWidth, height: cssHeight, scale },
+    });
+    if (!result?.data) throw new Error('Capture returned no image data.');
+
+    return {
+      dataUrl: `data:image/${format};base64,${result.data}`,
+      width: Math.round(cssWidth * device.scale * scale),
+      height: Math.round(cssHeight * device.scale * scale),
+    };
+  } finally {
+    // Detaching the debugger drops every Emulation override, restoring the tab.
+    try { await chrome.debugger.sendCommand(target, 'Emulation.clearDeviceMetricsOverride'); } catch (_) {}
+    try { await chrome.debugger.detach(target); } catch (_) { /* tab may have closed */ }
   }
 }
 

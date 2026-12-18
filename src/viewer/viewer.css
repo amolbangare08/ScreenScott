@@ -18,10 +18,11 @@
   --text-secondary: #a1a7b3;
   --text-muted: #6b7280;
 
-  --accent: #818cf8;
-  --accent-2: #a78bfa;
-  --accent-soft: rgba(129, 140, 248, 0.16);
-  --accent-ring: rgba(129, 140, 248, 0.45);
+  --accent: #ededed;
+  --on-accent: #141414;
+  --accent-2: #d4d4d4;
+  --accent-soft: rgba(255, 255, 255, 0.06);
+  --accent-ring: rgba(255, 255, 255, 0.35);
 
   --success: #34d399;
   --danger: #f87171;
@@ -50,14 +51,18 @@
     --text-secondary: #4b5563;
     --text-muted: #9ca3af;
 
-    --accent: #6366f1;
-    --accent-2: #8b5cf6;
-    --accent-soft: rgba(99, 102, 241, 0.10);
-    --accent-ring: rgba(99, 102, 241, 0.35);
+    --accent: #171717;
+    --on-accent: #ffffff;
+    --accent-2: #404040;
+    --accent-soft: rgba(0, 0, 0, 0.05);
+    --accent-ring: rgba(0, 0, 0, 0.30);
 
     --shadow-2: 0 12px 40px rgba(15, 23, 42, 0.12);
   }
 }
+
+[hidden] { display: none !important; }
+.logo { color: var(--text-primary, currentColor); flex: none; }
 
 * { box-sizing: border-box; }
 
@@ -181,16 +186,16 @@ body {
 }
 
 .action-btn--primary {
-  color: white;
-  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--on-accent);
+  background: var(--accent);
   border-color: transparent;
-  box-shadow: 0 6px 18px rgba(99, 102, 241, 0.30);
+  box-shadow: none;
 }
 
 .action-btn--primary:hover {
-  background: linear-gradient(135deg, var(--accent-2), var(--accent));
+  background: var(--accent);
   border-color: transparent;
-  box-shadow: 0 8px 22px rgba(99, 102, 241, 0.38);
+  box-shadow: none;
 }
 
 .action-btn[disabled] { opacity: 0.5; cursor: not-allowed; transform: none; }
@@ -204,7 +209,7 @@ body {
   position: relative;
   overflow: auto;
   background:
-    radial-gradient(circle at 50% 30%, rgba(129, 140, 248, 0.06), transparent 60%),
+    radial-gradient(circle at 50% 30%, rgba(255, 255, 255, 0.0), transparent 60%),
     repeating-conic-gradient(var(--bg) 0% 25%, var(--bg-pattern) 0% 50%) 0 0 / 24px 24px;
   outline: none;
   scroll-behavior: smooth;
