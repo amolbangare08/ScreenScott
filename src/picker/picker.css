@@ -479,3 +479,26 @@ button, input { font: inherit; color: inherit; }
 }
 .toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
 .toast[data-tone="error"] { color: var(--err); }
+
+/* Per-page mode switch on held rows */
+.row-mode {
+  flex: none;
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 6px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.row-mode button {
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.row-mode button:hover { color: var(--text); }
+.row-mode button.is-active { background: var(--hover); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); }

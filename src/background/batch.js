@@ -88,6 +88,10 @@ export async function runBatch({ items, tabIds, devices, mode = 'full', format =
 
         await activateAndSettle(tab);
 
+        // Held pages carry their own mode and the scroll position they were held at.
+        const itemMode = item.mode === 'visible' || item.mode === 'full' ? item.mode : mode;
+        const scroll = itemMode === 'visible' ? item.scroll : null;
+
         const names = [];
         const errors = [];
         for (let d = 0; d < devices.length; d++) {
@@ -97,7 +101,7 @@ export async function runBatch({ items, tabIds, devices, mode = 'full', format =
             emit({ phase: 'tab-device', tabId: key, device: device.label, current: i + 1, total });
           }
           try {
-            const captureResult = await captureOne(tab, mode, format, device);
+            const captureResult = await captureOne(tab, itemMode, format, device, scroll);
             let baseName = makeFileName(tab, ext, useFolders ? null : device);
             if (useFolders) baseName = `${sanitizeFilename(device.label, 40)}/${baseName}`;
             const finalName = uniquifyFilename(baseName, usedNames);
@@ -176,10 +180,11 @@ async function resolveTab(item) {
 
 /* ─────────── helpers ─────────── */
 
-async function captureOne(tab, mode, format, device) {
+async function captureOne(tab, mode, format, device, scroll) {
   if (device && device.id !== 'native') {
-    return await captureWithDevice(tab, format, device, mode);
+    return await captureWithDevice(tab, format, device, mode, { scroll });
   }
+  if (scroll) await scrollTabTo(tab.id, scroll);
   if (mode === 'visible') {
     const dataUrl = await captureVisible(tab, format);
     return { dataUrl };
@@ -191,6 +196,20 @@ async function captureOne(tab, mode, format, device) {
     console.warn('[ScreenScott] CDP failed for tab', tab.id, '→ stitch', err);
     return await captureFullPageStitch(tab, format);
   }
+}
+
+async function scrollTabTo(tabId, { x = 0, y = 0 } = {}) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      func: (sx, sy) => {
+        document.documentElement.style.scrollBehavior = 'auto';
+        window.scrollTo(sx, sy);
+      },
+      args: [Number(x) || 0, Number(y) || 0],
+    });
+    await sleep(300);
+  } catch { /* non-fatal: capture from wherever the page is */ }
 }
 
 async function activateAndSettle(tab) {

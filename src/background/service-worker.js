@@ -20,7 +20,7 @@ import {
   approxByteLength,
 } from './util.js';
 import { runBatch } from './batch.js';
-import { getHeld, toggleHeld, removeHeld, clearHeld, isHeld, updateBadge } from './collection.js';
+import { getHeld, toggleHeld, removeHeld, clearHeld, isHeld, updateBadge, setHeldMode } from './collection.js';
 import { getDevice } from '../shared/devices.js';
 
 const CAPTURE_KEY_PREFIX = 'capture_';
@@ -107,9 +107,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       (async () => {
         const tab = await chrome.tabs.get(msg.tabId);
         if (isRestrictedUrl(tab.url)) throw new Error('This page cannot be captured, so it can\'t be held.');
-        return { ok: true, ...(await toggleHeld(tab)) };
+        return { ok: true, ...(await toggleHeld(tab, await readScroll(tab.id))) };
       })()
         .then(sendResponse)
+        .catch(err => sendResponse({ ok: false, error: err?.message || String(err) }));
+      return true;
+    }
+
+    case 'setHeldMode': {
+      setHeldMode(msg.id, msg.mode)
+        .then(held => sendResponse({ ok: true, held }))
         .catch(err => sendResponse({ ok: false, error: err?.message || String(err) }));
       return true;
     }
@@ -154,7 +161,7 @@ chrome.commands.onCommand.addListener(async (command) => {
       await runCapture({ mode: 'visible', format: 'png', tabId: tab.id });
     } else if (command === 'toggle-hold') {
       if (isRestrictedUrl(tab.url)) return;
-      await toggleHeld(tab);
+      await toggleHeld(tab, await readScroll(tab.id));
     }
   } catch (err) {
     console.error('[ScreenScott] command failed:', err);
@@ -255,6 +262,18 @@ async function runCapture({ mode, format = 'png', tabId, deviceId, customDevice 
 /* ─────────────────────────────────────────────────────────────────────────
    Helpers
    ───────────────────────────────────────────────────────────────────────── */
+
+async function readScroll(tabId) {
+  try {
+    const [{ result }] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => ({ x: Math.round(window.scrollX), y: Math.round(window.scrollY) }),
+    });
+    return result || null;
+  } catch {
+    return null;
+  }
+}
 
 function broadcastProgress(payload) {
   // Best-effort: popup may have closed already. Suppress "no receiving end" errors.

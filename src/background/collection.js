@@ -22,7 +22,7 @@ export function isHeld(list, url) {
   return list.some(item => item.url === url);
 }
 
-export async function toggleHeld(tab) {
+export async function toggleHeld(tab, scroll = null) {
   const list = await getHeld();
   const idx = list.findIndex(item => item.url === tab.url);
   if (idx >= 0) {
@@ -34,11 +34,21 @@ export async function toggleHeld(tab) {
       title: tab.title || '',
       favIconUrl: tab.favIconUrl || '',
       tabId: tab.id,
+      scroll,          // {x, y} where the user was when they held it
+      mode: 'full',    // 'full' | 'visible' — editable in the picker
       addedAt: Date.now(),
     });
   }
   await saveHeld(list);
   return { held: idx < 0, count: list.length };
+}
+
+export async function setHeldMode(id, mode) {
+  const list = await getHeld();
+  const item = list.find(h => h.id === id);
+  if (item) item.mode = mode === 'visible' ? 'visible' : 'full';
+  await saveHeld(list);
+  return list;
 }
 
 export async function removeHeld(ids) {

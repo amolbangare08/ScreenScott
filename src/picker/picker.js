@@ -264,6 +264,7 @@ function renderTabRow(tab) {
   row.append(checkbox, favWrap, info);
 
   if (tab.isHeld) {
+    row.append(renderHeldMode(tab));
     const remove = document.createElement('button');
     remove.className = 'held-remove';
     remove.type = 'button';
@@ -331,8 +332,48 @@ function updateSummary() {
   els.run.disabled = n === 0 || d === 0 || state.inProgress;
 }
 
+function renderHeldMode(tab) {
+  const seg = document.createElement('div');
+  seg.className = 'row-mode';
+  seg.role = 'radiogroup';
+  seg.setAttribute('aria-label', 'Capture mode for this page');
+  for (const [value, label] of [['full', 'Full'], ['visible', 'Visible']]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.role = 'radio';
+    const active = (tab.mode || 'full') === value;
+    b.className = active ? 'is-active' : '';
+    b.setAttribute('aria-checked', active ? 'true' : 'false');
+    if (value === 'visible') {
+      b.title = tab.scroll && tab.scroll.y > 0
+        ? 'Capture the part of the page you were looking at when you held it'
+        : 'Capture the top of the page, one screen high';
+    } else {
+      b.title = 'Capture the whole page top to bottom';
+    }
+    b.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if ((tab.mode || 'full') === value) return;
+      tab.mode = value;
+      const h = state.held.find(x => x.id === tab.heldId);
+      if (h) h.mode = value;
+      for (const btn of seg.children) {
+        const on = btn === b;
+        btn.classList.toggle('is-active', on);
+        btn.setAttribute('aria-checked', on ? 'true' : 'false');
+      }
+      await chrome.runtime.sendMessage({ type: 'setHeldMode', id: tab.heldId, mode: value });
+    });
+    seg.append(b);
+  }
+  return seg;
+}
+
 function heldAsRow(h) {
   return {
+    mode: h.mode || 'full',
+    scroll: h.scroll || null,
     id: HELD_PREFIX + h.id,
     heldId: h.id,
     isHeld: true,
@@ -491,7 +532,9 @@ function startBatch() {
   const items = [];
   for (const h of state.held) {
     const key = HELD_PREFIX + h.id;
-    if (state.selectedIds.has(key)) items.push({ key, tabId: h.tabId, url: h.url, title: h.title });
+    if (state.selectedIds.has(key)) {
+      items.push({ key, tabId: h.tabId, url: h.url, title: h.title, mode: h.mode || 'full', scroll: h.scroll || null });
+    }
   }
   for (const id of tabIds) {
     if (typeof id === 'number') items.push({ key: id, tabId: id });
