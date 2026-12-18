@@ -7,7 +7,11 @@
  *   automatically when Chrome focuses the new viewer tab.
  */
 
+import { DEVICE_PRESETS, getDevice, deviceSubtitle } from '../shared/devices.js';
+
 const PROGRESS_CHANNEL = 'ScreenScott-progress';
+const DEVICE_KEY = 'ScreenScott_device';
+const CUSTOM_KEY = 'ScreenScott_customDevice';
 const FORMAT_KEY = 'ScreenScott_format';
 
 const els = {
@@ -19,6 +23,17 @@ const els = {
   formatGroup:   document.querySelector('.seg'),
   formatOptions: document.querySelectorAll('.seg-option'),
   captureButtons: document.querySelectorAll('.capture-btn'),
+  holdBtn:       document.getElementById('hold-btn'),
+  holdLabel:     document.getElementById('hold-label'),
+  heldBtn:       document.getElementById('held-btn'),
+  heldCount:     document.getElementById('held-count'),
+  device:        document.getElementById('device'),
+  deviceHint:    document.getElementById('device-hint'),
+  customBox:     document.getElementById('custom-device'),
+  customW:       document.getElementById('custom-w'),
+  customH:       document.getElementById('custom-h'),
+  customS:       document.getElementById('custom-s'),
+  customM:       document.getElementById('custom-m'),
 };
 
 const PHASE_TEXT = {
@@ -41,7 +56,9 @@ let busy = false;
 
 (async function init() {
   await loadFormat();
+  await loadDevice();
   bindEvents();
+  refreshHold();
   listenToProgress();
 })();
 
@@ -63,13 +80,106 @@ async function setFormat(format, { persist = true } = {}) {
     opt.setAttribute('aria-checked', active ? 'true' : 'false');
   });
   els.formatHint.textContent = format === 'png'
-    ? 'Lossless. Best for text and UI.'
-    : 'Smaller files. Best for photos.';
+    ? 'Lossless'
+    : 'Smaller files';
   if (persist) await chrome.storage.sync.set({ [FORMAT_KEY]: format });
 }
 
 function getFormat() {
   return els.formatGroup.dataset.active === 'jpeg' ? 'jpeg' : 'png';
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Device preset
+   ───────────────────────────────────────────────────────────────────────── */
+
+async function loadDevice() {
+  const groups = new Map();
+  for (const d of DEVICE_PRESETS) {
+    if (!groups.has(d.group)) {
+      const og = document.createElement('optgroup');
+      og.label = d.group;
+      groups.set(d.group, og);
+      els.device.append(og);
+    }
+    const opt = document.createElement('option');
+    opt.value = d.id;
+    opt.textContent = d.label;
+    groups.get(d.group).append(opt);
+  }
+  const custom = document.createElement('option');
+  custom.value = 'custom';
+  custom.textContent = 'Custom size…';
+  els.device.append(custom);
+
+  const { [DEVICE_KEY]: id, [CUSTOM_KEY]: c } = await chrome.storage.sync.get([DEVICE_KEY, CUSTOM_KEY]);
+  if (c) {
+    els.customW.value = c.width ?? '';
+    els.customH.value = c.height ?? '';
+    els.customS.value = c.scale ?? '';
+    els.customM.checked = !!c.mobile;
+  }
+  els.device.value = id && (id === 'custom' || DEVICE_PRESETS.some(d => d.id === id)) ? id : 'native';
+  updateDeviceUi();
+}
+
+function readCustom() {
+  return {
+    width: els.customW.value,
+    height: els.customH.value,
+    scale: els.customS.value,
+    mobile: els.customM.checked,
+  };
+}
+
+function updateDeviceUi() {
+  const isCustom = els.device.value === 'custom';
+  els.customBox.hidden = !isCustom;
+  els.deviceHint.textContent = deviceSubtitle(getDevice(els.device.value, readCustom()));
+}
+
+function saveDevice() {
+  updateDeviceUi();
+  chrome.storage.sync.set({ [DEVICE_KEY]: els.device.value, [CUSTOM_KEY]: readCustom() }).catch(() => {});
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Hold this page
+   ───────────────────────────────────────────────────────────────────────── */
+
+async function refreshHold() {
+  const tab = await getActiveTab();
+  const res = await chrome.runtime.sendMessage({ type: 'heldState', tabId: tab?.id });
+  if (!res?.ok) return;
+  renderHold(res.currentHeld, res.held.length);
+  const restricted = !tab?.url || /^(chrome|edge|about|chrome-extension|view-source|devtools|file):/i.test(tab.url);
+  els.holdBtn.disabled = restricted;
+  if (restricted) els.holdLabel.textContent = "Can't hold this page";
+}
+
+function renderHold(isHeld, count) {
+  els.holdBtn.setAttribute('aria-pressed', isHeld ? 'true' : 'false');
+  els.holdLabel.textContent = isHeld ? 'Held · release' : 'Hold this page';
+  els.heldCount.textContent = String(count);
+  els.heldBtn.disabled = count === 0;
+}
+
+async function onHoldClick() {
+  const tab = await getActiveTab();
+  if (!tab) return;
+  const res = await chrome.runtime.sendMessage({ type: 'toggleHeld', tabId: tab.id });
+  if (!res) {
+    showToast('Extension was updated — reload it at chrome://extensions, then try again.', 'error');
+    return;
+  }
+  if (!res.ok) { showToast(res.error || 'Could not hold this page.', 'error'); return; }
+  renderHold(res.held, res.count);
+  showToast(res.held ? `Page held · ${res.count} waiting` : 'Page released', res.held ? 'success' : 'info');
+}
+
+async function onHeldCaptureClick() {
+  const res = await chrome.runtime.sendMessage({ type: 'openPicker', held: true });
+  if (!res?.ok) showToast(res?.error || 'Could not open the picker.', 'error');
 }
 
 /* ─────────────────────────────────────────────────────────────────────────
@@ -85,9 +195,16 @@ function bindEvents() {
     btn.addEventListener('click', () => onCaptureClick(btn));
   });
 
+  els.holdBtn.addEventListener('click', onHoldClick);
+  els.heldBtn.addEventListener('click', onHeldCaptureClick);
+  els.device.addEventListener('change', saveDevice);
+  [els.customW, els.customH, els.customS, els.customM].forEach(el => el.addEventListener('change', saveDevice));
+
   // Keyboard: Enter on focused button is native; add `1` and `2` as quick keys.
   document.addEventListener('keydown', (e) => {
     if (busy) return;
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    if (e.key === 'h' || e.key === 'H') { onHoldClick(); return; }
     if (e.key === '1') document.querySelector('[data-action="full"]')?.click();
     if (e.key === '2') document.querySelector('[data-action="visible"]')?.click();
     if (e.key === '3') document.querySelector('[data-action="batch"]')?.click();
@@ -124,10 +241,12 @@ async function onCaptureClick(btn) {
       mode: action === 'full' ? 'full' : 'visible',
       format,
       tabId: tab.id,
+      deviceId: els.device.value,
+      customDevice: readCustom(),
     });
 
     if (!response?.ok) throw new Error(response?.error || 'Capture failed.');
-    setStatus('done', 'Captured. Opening viewer…');
+    setStatus('done', 'Opening viewer…');
   } catch (err) {
     setBusy(false);
     setStatus('error', truncate(err.message || 'Something went wrong.', 80));

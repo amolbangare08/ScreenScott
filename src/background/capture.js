@@ -21,6 +21,12 @@ const MAX_CAPTURE_DIMENSION = 30000;
 const STITCH_CAPTURE_GAP_MS = 1200;
 const STITCH_SETTLE_MS = 350;
 
+// Time for a page to re-layout after a device viewport override.
+const DEVICE_REFLOW_MS = 700;
+
+// Time for a layout to settle after the viewport is enlarged.
+const INNER_SCROLL_SETTLE_MS = 600;
+
 /* ─────────────────────────────────────────────────────────────────────────
    1. Visible-area capture
    ───────────────────────────────────────────────────────────────────────── */
@@ -66,12 +72,16 @@ export async function captureFullPageCDP(tab, format = 'png', { onProgress } = {
     await chrome.debugger.sendCommand(target, 'Page.enable');
 
     onProgress?.({ phase: 'measuring' });
+    // App-style pages (dashboards) scroll an inner panel instead of the page.
+    // Grow the viewport until that panel fits, so its content is captured too.
+    const expanded = await expandForInnerScroll(target, { dpr, mobile: false });
+
     const metrics = await chrome.debugger.sendCommand(target, 'Page.getLayoutMetrics');
     const content = metrics.cssContentSize ?? metrics.contentSize;
     if (!content) throw new Error('Could not read page layout metrics.');
 
     const cssWidth  = Math.max(1, Math.ceil(content.width));
-    const cssHeight = Math.max(1, Math.ceil(content.height));
+    const cssHeight = Math.max(1, Math.ceil(content.height), expanded?.height || 0);
     const pxWidth   = Math.round(cssWidth  * dpr);
     const pxHeight  = Math.round(cssHeight * dpr);
 
@@ -94,7 +104,7 @@ export async function captureFullPageCDP(tab, format = 'png', { onProgress } = {
         y: 0,
         width: cssWidth,
         height: cssHeight,
-        scale: dpr,
+        scale: 1, // Chrome already renders at the page's device pixel ratio
       },
     });
 
@@ -105,8 +115,168 @@ export async function captureFullPageCDP(tab, format = 'png', { onProgress } = {
       height: pxHeight,
     };
   } finally {
+    try { await chrome.debugger.sendCommand(target, 'Emulation.clearDeviceMetricsOverride'); } catch (_) {}
     try { await chrome.debugger.detach(target); } catch (_) { /* tab may have closed; non-fatal */ }
   }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   2b. Device-emulated capture (mobile / tablet / laptop presets)
+   Uses CDP Emulation to give the page a different viewport + DPR, so
+   responsive layouts render exactly as they would on that device.
+   ───────────────────────────────────────────────────────────────────────── */
+
+export async function captureWithDevice(tab, format = 'png', device, mode = 'full', { onProgress, scroll } = {}) {
+  if (!device || device.id === 'native') throw new Error('No device preset given.');
+  const target = { tabId: tab.id };
+
+  onProgress?.({ phase: 'attaching' });
+  await chrome.debugger.attach(target, '1.3');
+
+  try {
+    await chrome.debugger.sendCommand(target, 'Page.enable');
+
+    onProgress?.({ phase: 'resizing' });
+    await chrome.debugger.sendCommand(target, 'Emulation.setDeviceMetricsOverride', {
+      width: device.width,
+      height: device.height,
+      deviceScaleFactor: device.scale,
+      mobile: !!device.mobile,
+      screenWidth: device.width,
+      screenHeight: device.height,
+    });
+    if (device.mobile) {
+      await chrome.debugger.sendCommand(target, 'Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }).catch(() => {});
+    }
+    if (device.userAgent) {
+      await chrome.debugger.sendCommand(target, 'Emulation.setUserAgentOverride', { userAgent: device.userAgent }).catch(() => {});
+    }
+
+    // Let the page reflow for the new viewport (media queries, resize handlers).
+    await sleep(DEVICE_REFLOW_MS);
+
+    if (mode === 'full') {
+      // Scroll through once so lazy content loads at the new size.
+      await chrome.debugger.sendCommand(target, 'Runtime.evaluate', {
+        expression: `(${triggerLazyLoadInPage.toString()})()`,
+        awaitPromise: true,
+      }).catch(() => {});
+    }
+
+    if (mode === 'visible' && scroll) {
+      await chrome.debugger.sendCommand(target, 'Runtime.evaluate', {
+        expression: `window.scrollTo(${Number(scroll.x) || 0}, ${Number(scroll.y) || 0})`,
+      }).catch(() => {});
+      await sleep(250);
+    }
+
+    onProgress?.({ phase: 'measuring' });
+    let cssWidth = device.width;
+    let cssHeight = device.height;
+    if (mode === 'full') {
+      const expanded = await expandForInnerScroll(target, {
+        dpr: device.scale,
+        mobile: !!device.mobile,
+        width: device.width,
+        height: device.height,
+      });
+      if (expanded) cssHeight = expanded.height;
+      const metrics = await chrome.debugger.sendCommand(target, 'Page.getLayoutMetrics');
+      const content = metrics.cssContentSize ?? metrics.contentSize;
+      if (content) {
+        cssWidth = Math.max(device.width, Math.ceil(content.width));
+        cssHeight = Math.max(cssHeight, Math.ceil(content.height));
+      }
+    }
+
+    // Very long pages at 3x DPR can blow past canvas limits — scale down
+    // just enough to fit rather than failing.
+    let scale = 1; // relative to emulated DPR (captureScreenshot already applies it)
+    const maxSide = Math.max(cssWidth, cssHeight) * device.scale;
+    if (maxSide > MAX_CAPTURE_DIMENSION) scale = MAX_CAPTURE_DIMENSION / maxSide;
+
+    onProgress?.({ phase: 'capturing' });
+    const result = await chrome.debugger.sendCommand(target, 'Page.captureScreenshot', {
+      format,
+      quality: format === 'jpeg' ? 100 : undefined,
+      captureBeyondViewport: mode === 'full',
+      fromSurface: true,
+      clip: { x: 0, y: 0, width: cssWidth, height: cssHeight, scale },
+    });
+    if (!result?.data) throw new Error('Capture returned no image data.');
+
+    return {
+      dataUrl: `data:image/${format};base64,${result.data}`,
+      width: Math.round(cssWidth * device.scale * scale),
+      height: Math.round(cssHeight * device.scale * scale),
+    };
+  } finally {
+    // Detaching the debugger drops every Emulation override, restoring the tab.
+    try { await chrome.debugger.sendCommand(target, 'Emulation.clearDeviceMetricsOverride'); } catch (_) {}
+    try { await chrome.debugger.detach(target); } catch (_) { /* tab may have closed */ }
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Inner-scroll expansion
+   Many web apps lock <body> to the window height and scroll a panel inside
+   it, so the "page" is only one screen tall. We find the tallest scrollable
+   panel and enlarge the emulated viewport by the hidden amount, repeating
+   until it no longer scrolls. Layouts sized with 100vh / h-screen stretch
+   with the viewport, so the whole panel ends up on screen.
+   Returns { width, height } in CSS px, or null if nothing needed expanding.
+   The override is cleared when the debugger detaches.
+   ───────────────────────────────────────────────────────────────────────── */
+
+const INNER_SCROLL_PROBE = `(() => {
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const doc = document.scrollingElement || document.documentElement;
+  const pageScrolls = doc.scrollHeight > vh + 4;
+  let extra = 0;
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.clientHeight < vh * 0.3 || el.clientWidth < vw * 0.3) continue;
+    const oy = getComputedStyle(el).overflowY;
+    if (!/(auto|scroll|overlay)/.test(oy)) continue;
+    const d = el.scrollHeight - el.clientHeight;
+    if (d > extra) extra = d;
+  }
+  return { vw, vh, extra, pageScrolls };
+})()`;
+
+async function probeInnerScroll(target) {
+  const res = await chrome.debugger.sendCommand(target, 'Runtime.evaluate', {
+    expression: INNER_SCROLL_PROBE,
+    returnByValue: true,
+  });
+  return res?.result?.value || null;
+}
+
+async function expandForInnerScroll(target, { dpr = 1, mobile = false, width, height } = {}) {
+  let probe;
+  try { probe = await probeInnerScroll(target); } catch { return null; }
+  if (!probe || probe.pageScrolls || probe.extra <= 4) return null;
+
+  const baseWidth = width || probe.vw;
+  const maxHeight = Math.floor(MAX_CAPTURE_DIMENSION / Math.max(1, dpr));
+  let targetHeight = (height || probe.vh) + probe.extra;
+
+  for (let i = 0; i < 5; i++) {
+    targetHeight = Math.min(maxHeight, Math.ceil(targetHeight));
+    await chrome.debugger.sendCommand(target, 'Emulation.setDeviceMetricsOverride', {
+      width: baseWidth,
+      height: targetHeight,
+      deviceScaleFactor: dpr,
+      mobile,
+    });
+    await sleep(INNER_SCROLL_SETTLE_MS);
+    if (targetHeight >= maxHeight) break;
+
+    const next = await probeInnerScroll(target).catch(() => null);
+    if (!next || next.extra <= 4) break;       // panel fits now
+    targetHeight += next.extra;                 // content grew (lazy load) — go again
+  }
+
+  return { width: baseWidth, height: targetHeight };
 }
 
 /* ─────────────────────────────────────────────────────────────────────────

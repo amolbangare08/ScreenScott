@@ -10,94 +10,82 @@
   <div class="app" role="application" aria-label="ScreenScott">
     <header class="header">
       <div class="brand">
-        <div class="logo" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="28" height="28">
-            <defs>
-              <linearGradient id="brand-grad" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stop-color="#818cf8" />
-                <stop offset="100%" stop-color="#a78bfa" />
-              </linearGradient>
-            </defs>
-            <rect x="2" y="2" width="28" height="28" rx="8" fill="url(#brand-grad)" />
-            <path d="M11 11h3v3h-3zM18 11h3v3h-3zM11 18h3v3h-3zM18 18h3v3h-3z" fill="rgba(255,255,255,0.95)" />
-          </svg>
-        </div>
-        <div class="brand-text">
-          <h1>ScreenScott</h1>
-          <span class="tagline">Capture, beautifully.</span>
-        </div>
+        <svg class="logo" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3" />
+        </svg>
+        <h1>ScreenScott</h1>
+      </div>
+      <div class="status" id="status" data-state="ready" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span class="status-text" id="status-text">Ready</span>
       </div>
     </header>
+    <div class="progress-bar" id="progress" hidden><div class="progress-fill"></div></div>
 
-    <div class="status" id="status" data-state="ready" aria-live="polite">
-      <span class="status-dot" aria-hidden="true"></span>
-      <span class="status-text" id="status-text">Ready to capture</span>
-      <div class="progress-bar" id="progress" hidden>
-        <div class="progress-fill"></div>
-      </div>
-    </div>
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
     <div class="actions" role="group" aria-label="Capture options">
-      <button class="capture-btn capture-btn--primary" data-action="full" type="button">
-        <span class="btn-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="4" y="3" width="16" height="18" rx="2" />
-            <path d="M8 8h8M8 12h8M8 16h5" />
-          </svg>
-        </span>
-        <span class="btn-body">
-          <span class="btn-title">Full Page</span>
-          <span class="btn-sub">Capture entire page top to bottom</span>
-        </span>
-        <kbd class="btn-kbd">Alt+Shift+S</kbd>
+      <button class="capture-btn" data-action="full" type="button">
+        <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="5" y="3" width="14" height="18" rx="2" /><path d="M9 8h6M9 12h6M9 16h4" />
+        </svg>
+        <span class="btn-title">Full page</span>
+        <kbd class="btn-kbd">Alt⇧S</kbd>
       </button>
-
-      <button class="capture-btn capture-btn--secondary" data-action="visible" type="button">
-        <span class="btn-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="5" width="18" height="14" rx="2" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
-        </span>
-        <span class="btn-body">
-          <span class="btn-title">Visible Area</span>
-          <span class="btn-sub">Capture only what's on screen</span>
-        </span>
-        <kbd class="btn-kbd">Alt+Shift+V</kbd>
+      <button class="capture-btn" data-action="visible" type="button">
+        <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="5" width="18" height="14" rx="2" />
+        </svg>
+        <span class="btn-title">Visible area</span>
+        <kbd class="btn-kbd">Alt⇧V</kbd>
       </button>
-
-      <button class="capture-btn capture-btn--secondary" data-action="batch" type="button">
-        <span class="btn-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="7" width="14" height="13" rx="2" />
-            <path d="M7 7V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-2" />
-          </svg>
-        </span>
-        <span class="btn-body">
-          <span class="btn-title">Multiple Tabs</span>
-          <span class="btn-sub">Pick tabs and export as ZIP</span>
-        </span>
-        <span class="btn-kbd btn-kbd--arrow" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M9 5l7 7-7 7" />
-          </svg>
-        </span>
+      <button class="capture-btn" data-action="batch" type="button">
+        <svg class="btn-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="7" width="13" height="13" rx="2" /><path d="M8 4h11a2 2 0 0 1 2 2v11" />
+        </svg>
+        <span class="btn-title">Multiple tabs</span>
+        <svg class="btn-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
       </button>
     </div>
 
-    <footer class="footer">
-      <div class="format-row">
-        <span class="format-label">Format</span>
+    <section class="section" aria-label="Held pages">
+      <div class="section-head">
+        <span class="label">Held pages</span>
+        <span class="held-count" id="held-count">0</span>
+      </div>
+      <div class="hold">
+        <button class="hold-btn" id="hold-btn" type="button" aria-pressed="false" title="Alt+Shift+H">
+          <svg class="hold-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 3h12v18l-6-4-6 4z" />
+          </svg>
+          <span class="hold-label" id="hold-label">Hold this page</span>
+        </button>
+        <button class="held-btn" id="held-btn" type="button" disabled>Capture held</button>
+      </div>
+    </section>
+
+    <section class="section settings" aria-label="Settings">
+      <div class="row">
+        <span class="label">Format</span>
         <div class="seg" role="radiogroup" aria-label="Output format">
           <button class="seg-option is-active" data-format="png" role="radio" aria-checked="true" type="button">PNG</button>
           <button class="seg-option" data-format="jpeg" role="radio" aria-checked="false" type="button">JPEG</button>
-          <span class="seg-thumb" aria-hidden="true"></span>
         </div>
       </div>
-      <div class="format-hint" id="format-hint">Lossless. Best for text and UI.</div>
-    </footer>
-
-    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+      <div class="row">
+        <label class="label" for="device">Device</label>
+        <select class="device-select" id="device"></select>
+      </div>
+      <div class="custom-device" id="custom-device" hidden>
+        <input type="number" id="custom-w" min="200" max="3840" placeholder="W" aria-label="Custom width" />
+        <span>×</span>
+        <input type="number" id="custom-h" min="200" max="2400" placeholder="H" aria-label="Custom height" />
+        <span>@</span>
+        <input type="number" id="custom-s" min="0.5" max="4" step="0.25" placeholder="1" aria-label="Pixel ratio" />
+        <label class="custom-mobile"><input type="checkbox" id="custom-m" /> Mobile</label>
+      </div>
+      <p class="hint"><span id="device-hint">Uses your browser window size</span> · <span id="format-hint">Lossless</span></p>
+    </section>
   </div>
 
   <script src="popup.js" type="module"></script>

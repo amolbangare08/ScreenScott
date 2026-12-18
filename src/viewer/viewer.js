@@ -76,8 +76,8 @@ let state = {
     updateDocumentTitle(state.meta);
     bindEvents();
 
-    // Tell the service worker we have it, so it can drop the storage entry.
-    chrome.runtime.sendMessage({ type: 'consumeCapture', id }).catch(() => {});
+    // Keep the capture in storage so reloading this tab still works;
+    // the service worker drops it after the TTL.
   } catch (err) {
     console.error('[ScreenScott] viewer init failed:', err);
     showError('Something went wrong', err?.message || 'Unable to load this capture.');
@@ -115,7 +115,7 @@ function populateMeta(meta, dataUrl) {
 
   const w = meta.width || state.naturalWidth;
   const h = meta.height || state.naturalHeight;
-  if (w && h) els.metaDims.textContent = `${w.toLocaleString()} × ${h.toLocaleString()}`;
+  if (w && h) els.metaDims.textContent = `${w.toLocaleString()} × ${h.toLocaleString()}` + (meta.device ? ` · ${meta.device}` : '');
 
   if (meta.format) els.metaFormat.textContent = meta.format.toUpperCase();
   els.metaSize.textContent = formatBytes(meta.bytes ?? estimateBytes(dataUrl));

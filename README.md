@@ -137,6 +137,20 @@ It was built for:
 | Download | `D` | Click Download |
 | Copy to Clipboard | `C` | Click Copy |
 
+### Hold pages while you browse
+
+1. On any page, click **Hold this page** in the popup (or press `Alt + Shift + H`). The toolbar badge shows how many pages are held.
+2. Keep browsing — navigate in the same tab or open new ones and hold more pages.
+3. Click **Capture held** to open the picker with your held pages pre-selected, then export them as one ZIP.
+
+Held pages are remembered by URL, so a held page whose tab you closed is re-opened briefly in the background, captured, and closed again.
+
+### Device sizes
+
+Pick a device in the popup (iPhone 15 Pro, iPhone SE, Pixel 8, Galaxy S23, iPad Air, iPad Pro, MacBook Air, MacBook Pro, 1366×768, 1080p, 1440p, or a custom size). The page is rendered at that viewport and pixel ratio, with mobile user agent and touch for phones and tablets.
+
+In the batch picker you can tick **several devices at once** — each page is captured at every size, and the ZIP gets one folder per device.
+
 ---
 
 ## ⌨ Keyboard Shortcuts
@@ -148,6 +162,8 @@ It was built for:
 | `1` (in popup) | Quick-trigger Full Page |
 | `2` (in popup) | Quick-trigger Visible Area |
 | `3` (in popup) | Open Batch Picker |
+| `Alt + Shift + H` | Hold / release the current page |
+| `H` (in popup) | Hold / release the current page |
 
 > Shortcuts can be customized at `chrome://extensions/shortcuts`
 
